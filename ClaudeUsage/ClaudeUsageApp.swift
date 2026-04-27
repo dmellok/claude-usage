@@ -1,17 +1,16 @@
-//
-//  ClaudeUsageApp.swift
-//  ClaudeUsage
-//
-//  Created by Kayden D'Mello on 25/4/2026.
-//
-
 import SwiftUI
 
 @main
 struct ClaudeUsageApp: App {
+    @State private var usageService = UsageService()
+    @AppStorage("menuBarIcon") private var menuBarIcon = "sparkle"
+
     var body: some Scene {
-        WindowGroup {
-            ContentView()
+        MenuBarExtra {
+            ContentView(usageService: usageService)
+        } label: {
+            Image(systemName: menuBarIcon)
         }
+        .menuBarExtraStyle(.window)
     }
 }
