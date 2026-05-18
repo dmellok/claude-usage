@@ -1,36 +1,74 @@
 # ClaudeUsage
 
-A SwiftUI macOS menu-bar app that shows your live Claude usage. It reads the OAuth token Claude Code stores in your Keychain, polls Anthropic's usage endpoint, and optionally republishes the result over MQTT.
+A native macOS menu bar app that shows your live Claude Code usage — 5-hour and 7-day windows, per-model breakdowns, extra usage credits, and optional MQTT publishing.
 
-## What it shows
+<p align="center">
+  <img src="screenshots/usage.png" width="320" alt="Usage view">
+  <img src="screenshots/settings.png" width="320" alt="Settings">
+  <img src="screenshots/mqtt.png" width="320" alt="MQTT settings">
+</p>
 
-- **5-hour window** — current rolling 5h utilisation and reset time.
-- **7-day window** — overall, plus per-model splits for Opus and Sonnet.
-- **Extra usage** — credits used vs. monthly limit when extra usage is enabled.
+## Features
 
-The menu-bar icon is configurable (via `@AppStorage("menuBarIcon")`); `sparkle` is the default.
+- **5-hour window** utilisation and reset countdown
+- **7-day window** with per-model splits (Opus, Sonnet)
+- **Extra usage** credits vs. monthly limit in dollars
+- Configurable **menu bar icon** (30+ SF Symbols)
+- Configurable **polling interval** (5m / 10m / 15m / 30m / 1h)
+- Optional **MQTT publishing** to any broker (Home Assistant, etc.)
+- **Right-click** the menu bar icon to quit
+- **Re-login button** when tokens expire — opens Claude Code in Terminal
+- Debug **log viewer** built in
 
-## How it gets data
+## Prerequisites
 
-`UsageService` looks up the `Claude Code-credentials` keychain entry (the same one the `claude` CLI writes), parses the OAuth access token, and calls Anthropic's usage API. If the token is expired, it walks the OAuth refresh flow using the public client ID and writes the new token back to the Keychain.
+- macOS 14+
+- [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code) installed and signed in:
+  ```bash
+  brew install claude-code
+  claude
+  ```
+  The app reads the OAuth token that Claude Code stores in your Keychain (`Claude Code-credentials`).
 
-If you've never run `claude` and signed in on this machine, the app will report *"Keychain entry not found — is Claude Code logged in?"*
+## Install
 
-## MQTT publishing (optional)
+### From source
 
-`MQTTClient.swift` is a tiny dependency-free MQTT 3.1.1 publisher built on `Network.framework`. When configured, the app pushes each fetched usage snapshot to a broker so other things on your network (display kiosks, Home Assistant, etc.) can show the same data.
+1. Open `ClaudeUsage.xcodeproj` in Xcode
+2. Build (Release)
+3. Copy to Applications:
+   ```bash
+   cp -R ~/Library/Developer/Xcode/DerivedData/ClaudeUsage-*/Build/Products/Release/ClaudeUsage.app /Applications/
+   ```
+4. Launch:
+   ```bash
+   open /Applications/ClaudeUsage.app
+   ```
 
-## Building
+### Run on startup
 
-Requires macOS 14+ (uses `@Observable` and `MenuBarExtra`).
+1. Open **System Settings > General > Login Items**
+2. Click **+** and select `/Applications/ClaudeUsage.app`
 
-```bash
-open ClaudeUsage.xcodeproj
-```
+## Usage
 
-Build and run from Xcode. To install the menu-bar app, archive and drag the resulting `.app` into `/Applications`.
+Click the menu bar icon to see your current usage. The app polls the API automatically at the configured interval (default 10 minutes). Click the refresh button to force an update.
+
+If you see a token error, click **"Open Claude Code (type /login)"** to re-authenticate — this opens Claude Code in Terminal where you type `/login`.
+
+### MQTT
+
+Navigate to **Settings > MQTT Publishing** to configure a broker. The app publishes the usage JSON to your chosen topic after every successful API poll. Useful for Home Assistant dashboards, display kiosks, etc.
+
+## How it works
+
+`UsageService` reads the `Claude Code-credentials` Keychain entry (written by the `claude` CLI), extracts the OAuth access token, and calls `GET https://api.anthropic.com/api/oauth/usage` with the `oauth-2025-04-20` beta header. If the token expires (401), it attempts a refresh using the stored refresh token.
+
+The `User-Agent: claude-code/<version>` header is required — without it, the API applies aggressive rate limiting.
+
+`MQTTClient.swift` is a zero-dependency MQTT 3.1.1 publisher built on Apple's Network framework.
 
 ## Caveats
 
-- Uses Anthropic's *internal* usage endpoint. The endpoint is unofficial and can change without notice.
-- The OAuth client ID is the same one the `claude` CLI uses. Don't ship this app to anyone you don't want using your usage data.
+- Uses Anthropic's usage endpoint which is unofficial and may change without notice.
+- The app reads (and may refresh) Claude Code's OAuth tokens in the Keychain. Don't distribute this to anyone you don't want accessing your usage data.
