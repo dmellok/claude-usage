@@ -23,7 +23,9 @@ enum UsageError: LocalizedError {
         case .tokenExpired:
             "Token expired. Run `claude` to refresh."
         case .rateLimited(let seconds):
-            "Rate limited — retrying in \(seconds)s"
+            seconds >= 3600 ? "Rate limited — try again in \(seconds / 3600)h \((seconds % 3600) / 60)m"
+            : seconds >= 60 ? "Rate limited — try again in \(seconds / 60)m"
+            : "Rate limited — try again in \(seconds)s"
         case .tokenRefreshFailed(let reason):
             "Token refresh failed: \(reason)"
         }
@@ -76,12 +78,12 @@ struct ExtraUsage: Codable {
 class UsageService {
     var usageData: UsageData?
     var error: String?
+    var needsRelogin = false
     var isLoading = false
     var lastUpdated: Date?
     var logs: [String] = []
 
-    private let maxRetries = 3
-    private static let minimumInterval: TimeInterval = 150
+    private static let minimumInterval: TimeInterval = 180
 
     private var pollingInterval: TimeInterval {
         let minutes = UserDefaults.standard.double(forKey: "pollingInterval")
@@ -116,6 +118,7 @@ class UsageService {
 
         isLoading = true
         error = nil
+        needsRelogin = false
         log("Fetching usage\(force ? " (forced)" : "")…")
 
         do {
@@ -133,6 +136,9 @@ class UsageService {
             log("Cancelled")
         } catch {
             self.error = error.localizedDescription
+            if case UsageError.tokenExpired = error { needsRelogin = true }
+            if case UsageError.tokenRefreshFailed = error { needsRelogin = true }
+            if case UsageError.keychainNotFound = error { needsRelogin = true }
             log("Error: \(error.localizedDescription)")
         }
 
@@ -285,16 +291,14 @@ class UsageService {
     private func fetchWithRetry(credentials: Credentials, attempt: Int = 0) async throws -> UsageData {
         do {
             return try await fetchFromAPI(token: credentials.accessToken)
-        } catch UsageError.rateLimited where attempt < maxRetries {
-            do {
-                let newToken = try await refreshAccessToken(credentials: credentials)
-                let newCreds = try await readCredentials()
-                return try await fetchWithRetry(credentials: newCreds, attempt: attempt + 1)
-            } catch {
-                log("Token refresh failed, waiting 10s: \(error.localizedDescription)")
-                try await Task.sleep(for: .seconds(10))
-                return try await fetchWithRetry(credentials: credentials, attempt: attempt + 1)
-            }
+        } catch UsageError.rateLimited(let retryAfter) {
+            log("Rate limited (retry-after: \(retryAfter)s) — will retry on next poll")
+            throw UsageError.rateLimited(retryAfter: retryAfter)
+        } catch UsageError.tokenExpired {
+            log("Token expired, attempting refresh…")
+            let newToken = try await refreshAccessToken(credentials: credentials)
+            let newCreds = try await readCredentials()
+            return try await fetchFromAPI(token: newCreds.accessToken)
         }
     }
 
@@ -329,6 +333,8 @@ class UsageService {
         var request = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
+        request.setValue("claude-code/2.1.119", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 8
 
         let (data, response) = try await URLSession.shared.data(for: request)

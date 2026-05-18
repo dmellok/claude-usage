@@ -34,6 +34,20 @@ struct ContentView: View {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
                     .font(.caption)
+
+                if usageService.needsRelogin {
+                    Button("Open Claude Code (type /login)") {
+                        let tempScript = NSTemporaryDirectory() + "claude-login.command"
+                        try? "#!/bin/bash\n/opt/homebrew/bin/claude\n".write(toFile: tempScript, atomically: true, encoding: .utf8)
+                        chmod(tempScript, 0o755)
+                        let process = Process()
+                        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                        process.arguments = [tempScript]
+                        try? process.run()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
             }
 
             if let data = usageService.usageData {
@@ -81,13 +95,11 @@ struct ContentView: View {
         }
 
         if let opus = data.sevenDayOpus, opus.resetsAt != nil {
-            UsageSection(title: "Opus", window: opus)
-                .padding(.leading, 12)
+            UsageSection(title: "  Opus", window: opus)
         }
 
         if let sonnet = data.sevenDaySonnet, sonnet.resetsAt != nil {
-            UsageSection(title: "Sonnet", window: sonnet)
-                .padding(.leading, 12)
+            UsageSection(title: "  Sonnet", window: sonnet)
         }
 
         if let extra = data.extraUsage, extra.isEnabled == true {
@@ -97,13 +109,13 @@ struct ContentView: View {
     }
 
     private func extraUsageSection(_ extra: ExtraUsage) -> some View {
-        let used = extra.usedCredits ?? 0
-        let limit = extra.monthlyLimit ?? 0
+        let used = (extra.usedCredits ?? 0) / 100
+        let limit = (extra.monthlyLimit ?? 0) / 100
         let currency = extra.currency ?? ""
         let pct = extra.utilization ?? 0
 
         return VStack(alignment: .leading, spacing: 4) {
-            Text("Extra usage: \(formatCredits(used))/\(formatCredits(limit)) \(currency)")
+            Text("Extra usage: $\(formatCredits(used))/$\(formatCredits(limit)) \(currency)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             HStack(spacing: 8) {
@@ -364,15 +376,11 @@ struct LogView: View {
                     .padding(.vertical, 20)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(usageService.logs.reversed().enumerated()), id: \.offset) { _, entry in
-                            Text(entry)
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(usageService.logs.reversed().joined(separator: "\n"))
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 300)
             }
