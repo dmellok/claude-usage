@@ -2,11 +2,12 @@
 
 A native macOS menu bar app that shows your live Claude Code usage — 5-hour and 7-day windows, per-model breakdowns, extra usage credits, and optional MQTT publishing.
 
-<p align="center">
-  <img src="screenshots/usage.png" width="320" alt="Usage view">
-  <img src="screenshots/settings.png" width="320" alt="Settings">
-  <img src="screenshots/mqtt.png" width="320" alt="MQTT settings">
-</p>
+## Screenshots
+
+| Usage | Settings | MQTT |
+|:---:|:---:|:---:|
+| ![Usage](screenshots/usage.png) | ![Settings](screenshots/settings.png) | ![MQTT](screenshots/mqtt.png) |
+| Live usage bars with reset countdowns, extra usage in dollars | Polling interval and 30+ menu bar icon options | Optional MQTT publishing to any broker |
 
 ## Features
 
