@@ -1,4 +1,4 @@
-# ClaudeUsage
+# Claude Usage
 
 A native macOS menu bar app that shows your live Claude Code usage — 5-hour and 7-day windows, per-model breakdowns, extra usage credits, and optional MQTT publishing.
 
