@@ -37,6 +37,7 @@ struct UsageData: Codable {
     var sevenDay: UsageWindow?
     var sevenDayOpus: UsageWindow?
     var sevenDaySonnet: UsageWindow?
+    var sevenDayDesign: UsageWindow?
     var extraUsage: ExtraUsage?
 
     enum CodingKeys: String, CodingKey {
@@ -44,6 +45,7 @@ struct UsageData: Codable {
         case sevenDay = "seven_day"
         case sevenDayOpus = "seven_day_opus"
         case sevenDaySonnet = "seven_day_sonnet"
+        case sevenDayDesign = "seven_day_omelette"
         case extraUsage = "extra_usage"
     }
 }

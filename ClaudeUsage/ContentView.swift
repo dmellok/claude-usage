@@ -7,6 +7,12 @@ enum Page {
 struct ContentView: View {
     var usageService: UsageService
     @State private var page = Page.usage
+    @AppStorage("show5Hour") private var show5Hour = true
+    @AppStorage("show7Day") private var show7Day = true
+    @AppStorage("showOpus") private var showOpus = true
+    @AppStorage("showSonnet") private var showSonnet = true
+    @AppStorage("showDesign") private var showDesign = true
+    @AppStorage("showExtraUsage") private var showExtraUsage = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -86,23 +92,27 @@ struct ContentView: View {
 
     @ViewBuilder
     private func usageContent(_ data: UsageData) -> some View {
-        if let fiveHour = data.fiveHour {
+        if show5Hour, let fiveHour = data.fiveHour {
             UsageSection(title: "5-hour window", window: fiveHour)
         }
 
-        if let sevenDay = data.sevenDay {
+        if show7Day, let sevenDay = data.sevenDay {
             UsageSection(title: "7-day window", window: sevenDay)
         }
 
-        if let opus = data.sevenDayOpus, opus.resetsAt != nil {
+        if showOpus, let opus = data.sevenDayOpus, opus.resetsAt != nil {
             UsageSection(title: "  Opus", window: opus)
         }
 
-        if let sonnet = data.sevenDaySonnet, sonnet.resetsAt != nil {
+        if showSonnet, let sonnet = data.sevenDaySonnet, sonnet.resetsAt != nil {
             UsageSection(title: "  Sonnet", window: sonnet)
         }
 
-        if let extra = data.extraUsage, extra.isEnabled == true {
+        if showDesign, let design = data.sevenDayDesign, design.resetsAt != nil {
+            UsageSection(title: "  Design", window: design)
+        }
+
+        if showExtraUsage, let extra = data.extraUsage, extra.isEnabled == true {
             Divider()
             extraUsageSection(extra)
         }
@@ -163,6 +173,12 @@ struct SettingsView: View {
     @Binding var page: Page
     @AppStorage("menuBarIcon") private var selectedIcon = "sparkle"
     @AppStorage("pollingInterval") private var pollingInterval = 10.0
+    @AppStorage("show5Hour") private var show5Hour = true
+    @AppStorage("show7Day") private var show7Day = true
+    @AppStorage("showOpus") private var showOpus = true
+    @AppStorage("showSonnet") private var showSonnet = true
+    @AppStorage("showDesign") private var showDesign = true
+    @AppStorage("showExtraUsage") private var showExtraUsage = true
 
     private let intervalSteps: [Double] = [5, 10, 15, 30, 60]
     private let iconOptions = [
@@ -241,6 +257,24 @@ struct SettingsView: View {
                         .buttonStyle(.borderless)
                     }
                 }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Visible Sections")
+                    .font(.subheadline)
+                    .fontWeight(.medium)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("5-hour window", isOn: $show5Hour)
+                    Toggle("7-day window", isOn: $show7Day)
+                    Toggle("Opus", isOn: $showOpus)
+                    Toggle("Sonnet", isOn: $showSonnet)
+                    Toggle("Design", isOn: $showDesign)
+                    Toggle("Extra usage", isOn: $showExtraUsage)
+                }
+                .font(.caption)
+                .toggleStyle(.switch)
+                .controlSize(.mini)
             }
 
             Divider()
