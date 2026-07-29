@@ -1,7 +1,6 @@
 import Foundation
 import Security
 
-private let oauthClientID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 private let keychainService = "Claude Code-credentials"
 
 enum UsageError: LocalizedError {
@@ -10,7 +9,6 @@ enum UsageError: LocalizedError {
     case httpError(Int)
     case tokenExpired
     case rateLimited(retryAfter: Int)
-    case tokenRefreshFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -26,8 +24,6 @@ enum UsageError: LocalizedError {
             seconds >= 3600 ? "Rate limited — try again in \(seconds / 3600)h \((seconds % 3600) / 60)m"
             : seconds >= 60 ? "Rate limited — try again in \(seconds / 60)m"
             : "Rate limited — try again in \(seconds)s"
-        case .tokenRefreshFailed(let reason):
-            "Token refresh failed: \(reason)"
         }
     }
 }
@@ -124,9 +120,9 @@ class UsageService {
         log("Fetching usage\(force ? " (forced)" : "")…")
 
         do {
-            let creds = try await readCredentials()
-            log("Token acquired (\(creds.accessToken.prefix(8))…)")
-            let data = try await fetchWithRetry(credentials: creds)
+            let token = try await readAccessToken()
+            log("Token acquired (\(token.prefix(8))…)")
+            let data = try await fetchWithRetry(token: token)
             usageData = data
             lastUpdated = Date()
             log("API success — 5h: \(data.fiveHour?.utilization ?? 0)%, 7d: \(data.sevenDay?.utilization ?? 0)%")
@@ -139,7 +135,6 @@ class UsageService {
         } catch {
             self.error = error.localizedDescription
             if case UsageError.tokenExpired = error { needsRelogin = true }
-            if case UsageError.tokenRefreshFailed = error { needsRelogin = true }
             if case UsageError.keychainNotFound = error { needsRelogin = true }
             log("Error: \(error.localizedDescription)")
         }
@@ -149,13 +144,7 @@ class UsageService {
 
     // MARK: - Token Management
 
-    struct Credentials {
-        var accessToken: String
-        var refreshToken: String
-        var fullJSON: [String: Any]
-    }
-
-    private func readCredentials() async throws -> Credentials {
+    private func readAccessToken() async throws -> String {
         let raw = try await runSecurity()
 
         guard let jsonData = raw.data(using: .utf8),
@@ -165,69 +154,7 @@ class UsageService {
             throw UsageError.tokenParseError
         }
 
-        let oauthKeys = Array(claudeOAuth.keys).sorted()
-        log("Keychain keys: \(oauthKeys.joined(separator: ", "))")
-
-        guard let refreshToken = claudeOAuth["refreshToken"] as? String else {
-            log("No refreshToken found in keychain — keys: \(oauthKeys)")
-            throw UsageError.tokenParseError
-        }
-
-        return Credentials(accessToken: accessToken, refreshToken: refreshToken, fullJSON: json)
-    }
-
-    private func refreshAccessToken(credentials: Credentials) async throws -> String {
-        log("Refreshing token (refresh=\(credentials.refreshToken.prefix(12))…)")
-
-        let url = URL(string: "https://console.anthropic.com/v1/oauth/token")!
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 10
-
-        let body: [String: String] = [
-            "grant_type": "refresh_token",
-            "refresh_token": credentials.refreshToken,
-            "client_id": oauthClientID
-        ]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        log("Refresh request: grant_type=refresh_token, client_id=\(oauthClientID.prefix(8))…")
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw UsageError.tokenRefreshFailed("no response")
-        }
-
-        let responseBody = String(data: data, encoding: .utf8) ?? "(no body)"
-        log("Refresh HTTP \(httpResponse.statusCode) — \(responseBody.prefix(150))")
-
-        guard httpResponse.statusCode == 200 else {
-            throw UsageError.tokenRefreshFailed("HTTP \(httpResponse.statusCode): \(responseBody.prefix(300))")
-        }
-
-        guard let responseJSON = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let newAccessToken = responseJSON["access_token"] as? String,
-              let newRefreshToken = responseJSON["refresh_token"] as? String else {
-            throw UsageError.tokenRefreshFailed("bad response format")
-        }
-
-        var updatedJSON = credentials.fullJSON
-        if var claudeOAuth = updatedJSON["claudeAiOauth"] as? [String: Any] {
-            claudeOAuth["accessToken"] = newAccessToken
-            claudeOAuth["refreshToken"] = newRefreshToken
-            updatedJSON["claudeAiOauth"] = claudeOAuth
-        }
-
-        let updatedData = try JSONSerialization.data(withJSONObject: updatedJSON)
-        guard let updatedString = String(data: updatedData, encoding: .utf8) else {
-            throw UsageError.tokenRefreshFailed("could not serialize updated credentials")
-        }
-
-        try await writeKeychain(updatedString)
-        log("Token refreshed and saved (\(newAccessToken.prefix(8))…)")
-
-        return newAccessToken
+        return accessToken
     }
 
     private func runSecurity() async throws -> String {
@@ -264,43 +191,17 @@ class UsageService {
         }
     }
 
-    private func writeKeychain(_ value: String) async throws {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            DispatchQueue.global().async {
-                do {
-                    let add = Process()
-                    add.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-                    add.arguments = ["add-generic-password", "-U", "-s", keychainService, "-w", value]
-                    add.standardOutput = Pipe()
-                    add.standardError = Pipe()
-                    try add.run()
-                    add.waitUntilExit()
-
-                    guard add.terminationStatus == 0 else {
-                        cont.resume(throwing: UsageError.tokenRefreshFailed("keychain write failed"))
-                        return
-                    }
-                    cont.resume()
-                } catch {
-                    cont.resume(throwing: UsageError.tokenRefreshFailed("keychain write error"))
-                }
-            }
-        }
-    }
-
     // MARK: - API
 
-    private func fetchWithRetry(credentials: Credentials, attempt: Int = 0) async throws -> UsageData {
+    private func fetchWithRetry(token: String) async throws -> UsageData {
         do {
-            return try await fetchFromAPI(token: credentials.accessToken)
+            return try await fetchFromAPI(token: token)
         } catch UsageError.rateLimited(let retryAfter) {
             log("Rate limited (retry-after: \(retryAfter)s) — will retry on next poll")
             throw UsageError.rateLimited(retryAfter: retryAfter)
         } catch UsageError.tokenExpired {
-            log("Token expired, attempting refresh…")
-            let newToken = try await refreshAccessToken(credentials: credentials)
-            let newCreds = try await readCredentials()
-            return try await fetchFromAPI(token: newCreds.accessToken)
+            log("Token expired — run Claude Code to refresh")
+            throw UsageError.tokenExpired
         }
     }
 
